@@ -1,105 +1,176 @@
 from pathlib import Path
-
+import sys
 import pandas as pd
 
-
-RAW_DATA_DIR = Path("data/raw")
-
-
-def load_csv(filename):
-    """Load one generated CSV file."""
-    return pd.read_csv(RAW_DATA_DIR / filename)
+DATA_DIR = Path("data/raw")
 
 
 def main():
+    # Load datasets
+    regions = pd.read_csv(DATA_DIR / "regions.csv")
+    customers = pd.read_csv(DATA_DIR / "customers.csv")
+    products = pd.read_csv(DATA_DIR / "products.csv")
+    sales_reps = pd.read_csv(DATA_DIR / "sales_reps.csv")
+    sales = pd.read_csv(DATA_DIR / "sales.csv")
+
     datasets = {
-        "regions": load_csv("regions.csv"),
-        "customers": load_csv("customers.csv"),
-        "products": load_csv("products.csv"),
-        "sales_reps": load_csv("sales_reps.csv"),
-        "sales": load_csv("sales.csv"),
+        "regions": regions,
+        "customers": customers,
+        "products": products,
+        "sales_reps": sales_reps,
+        "sales": sales,
     }
 
-    print("NEXUS DATA VALIDATION")
-    print("=" * 40)
+    overall_passed = True
 
-    # 1. Check row counts, columns, and missing values
+    print("\n========== DATA QUALITY REPORT ==========\n")
+
+    # 1. Row counts
+    print("1. ROW COUNTS")
+
     for name, df in datasets.items():
-        print(f"\nDataset: {name}")
-        print(f"Rows: {len(df)}")
-        print(f"Columns: {list(df.columns)}")
-        print(f"Missing values: {df.isna().sum().sum()}")
+        print(f"{name}: {len(df)} rows")
 
-    # 2. Check primary-key uniqueness
+
+    # 2. Missing values
+    print("\n2. MISSING VALUES")
+
+    for name, df in datasets.items():
+        missing = df.isnull().sum().sum()
+        print(f"{name}: {missing} missing values")
+
+        if missing > 0:
+            overall_passed = False
+
+
+    # 3. Duplicate primary keys
+    print("\n3. DUPLICATE IDs")
+
     primary_keys = {
-        "regions": "region_id",
-        "customers": "customer_id",
-        "products": "product_id",
-        "sales_reps": "rep_id",
-        "sales": "sale_id",
+        "regions": ("region_id", regions),
+        "customers": ("customer_id", customers),
+        "products": ("product_id", products),
+        "sales_reps": ("rep_id", sales_reps),
+        "sales": ("sale_id", sales),
     }
 
-    print("\nPRIMARY KEY CHECKS")
-    for name, key in primary_keys.items():
-        df = datasets[name]
-        duplicates = df[key].duplicated().sum()
-        print(f"{name}.{key}: {duplicates} duplicate values")
+    for name, (column, df) in primary_keys.items():
+        duplicates = df[column].duplicated().sum()
+        print(f"{name}: {duplicates} duplicate IDs")
 
-    # 3. Check foreign-key references
-    customers = datasets["customers"]
-    products = datasets["products"]
-    regions = datasets["regions"]
-    sales_reps = datasets["sales_reps"]
-    sales = datasets["sales"]
+        if duplicates > 0:
+            overall_passed = False
+
+        missing_ids = df[column].isnull().sum()
+        print(f"{name}: {missing_ids} missing IDs")
+
+        if missing_ids > 0:
+            overall_passed = False
+
+
+    # 4. Foreign key validation
+    print("\n4. FOREIGN KEY VALIDATION")
 
     checks = {
-        "customers.region_id": (
-            customers["region_id"],
-            set(regions["region_id"]),
-        ),
-        "sales_reps.region_id": (
-            sales_reps["region_id"],
-            set(regions["region_id"]),
-        ),
         "sales.customer_id": (
-            sales["customer_id"],
-            set(customers["customer_id"]),
+            sales["customer_id"], customers["customer_id"]
         ),
         "sales.product_id": (
-            sales["product_id"],
-            set(products["product_id"]),
+            sales["product_id"], products["product_id"]
         ),
         "sales.rep_id": (
-            sales["rep_id"],
-            set(sales_reps["rep_id"]),
+            sales["rep_id"], sales_reps["rep_id"]
+        ),
+        "customers.region_id": (
+            customers["region_id"], regions["region_id"]
+        ),
+        "sales_reps.region_id": (
+            sales_reps["region_id"], regions["region_id"]
         ),
     }
 
-    print("\nFOREIGN KEY CHECKS")
-    for name, (values, valid_ids) in checks.items():
-        invalid_count = (~values.isin(valid_ids)).sum()
-        print(f"{name}: {invalid_count} invalid references")
+    for name, (source, reference) in checks.items():
+        invalid = (~source.isin(reference)).sum()
+        print(f"{name}: {invalid} invalid references")
 
-    # 4. Check numeric business rules
-    print("\nBUSINESS RULE CHECKS")
-    print(
-        "Non-positive quantities:",
-        (sales["quantity"] <= 0).sum(),
-    )
-    print(
-        "Non-positive product prices:",
-        (products["price"] <= 0).sum(),
-    )
-    print(
-        "Negative product costs:",
-        (products["cost"] < 0).sum(),
-    )
-    print(
-        "Negative transaction prices:",
-        (sales["unit_price"] < 0).sum(),
+        if invalid > 0:
+            overall_passed = False
+
+
+    # 5. Regional consistency
+    print("\n5. REGIONAL CONSISTENCY")
+
+    merged = sales.merge(
+        customers,
+        on="customer_id",
+        validate="many_to_one"
     )
 
-    print("\nValidation report completed.")
+    merged = merged.merge(
+        sales_reps,
+        on="rep_id",
+        suffixes=("_customer", "_rep"),
+        validate="many_to_one"
+    )
+
+    mismatches = (
+        merged["region_id_customer"] != merged["region_id_rep"]
+    ).sum()
+
+    print("Regional mismatches:", mismatches)
+
+    if mismatches > 0:
+        overall_passed = False
+
+
+    # 6. Numeric validation
+    print("\n6. NUMERIC VALIDATION")
+
+    invalid_quantities = (sales["quantity"] <= 0).sum()
+    invalid_costs = (products["cost"] <= 0).sum()
+    invalid_prices = (products["price"] <= 0).sum()
+    invalid_sale_prices = (sales["unit_price"] <= 0).sum()
+
+    print("Invalid quantities:", invalid_quantities)
+    print("Invalid product costs:", invalid_costs)
+    print("Invalid product prices:", invalid_prices)
+    print("Invalid sale prices:", invalid_sale_prices)
+
+    if any([
+        invalid_quantities > 0,
+        invalid_costs > 0,
+        invalid_prices > 0,
+        invalid_sale_prices > 0
+    ]):
+        overall_passed = False
+
+
+    # 7. Date validation
+    print("\n7. DATE VALIDATION")
+
+    for name, df, column in [
+        ("customers", customers, "join_date"),
+        ("sales_reps", sales_reps, "hire_date"),
+        ("sales", sales, "sale_date"),
+    ]:
+        invalid_dates = pd.to_datetime(
+            df[column], errors="coerce"
+        ).isna().sum()
+
+        print(f"{name}: {invalid_dates} invalid dates")
+
+        if invalid_dates > 0:
+            overall_passed = False
+
+
+    print("\n========== VALIDATION COMPLETED ==========")
+
+    if overall_passed:
+        print("Overall result: PASSED")
+        sys.exit(0)
+    else:
+        print("Overall result: FAILED")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

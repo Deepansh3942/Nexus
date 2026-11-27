@@ -69,18 +69,19 @@ customers = pd.DataFrame({
 # 4. Sales representatives
 sales_reps = pd.DataFrame({
     "rep_id": [f"REP{i:03d}" for i in range(1, NUM_SALES_REPS + 1)],
-    "region_id": rng.choice(regions["region_id"], size=NUM_SALES_REPS),
+    "region_id": rng.choice(
+        regions["region_id"],
+        size=NUM_SALES_REPS
+    ),
     "hire_date": rng.choice(
         pd.date_range("2022-01-01", "2025-12-31"),
         size=NUM_SALES_REPS,
     ),
 })
 
-# Ensure every region has at least one sales representative
-for region_id in regions["region_id"]:
-    if region_id not in sales_reps["region_id"].values:
-        sales_reps.loc[len(sales_reps) - 1, "region_id"] = region_id
-
+# Guarantee at least one representative per region
+for i, region_id in enumerate(regions["region_id"]):
+    sales_reps.loc[i, "region_id"] = region_id
 
 # 5. Sales transactions
 sales = pd.DataFrame({

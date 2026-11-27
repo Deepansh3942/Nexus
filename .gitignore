@@ -28,3 +28,7 @@ dist/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Generated ETL data
+data/raw/
+data/processed/
